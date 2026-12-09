@@ -1,0 +1,9 @@
+# данные кандидата и артефакты не коммитим
+*.csv
+kdata/
+runs/
+kernel/
+kernel_a/
+kernel_b/
+__pycache__/
+.DS_Store
