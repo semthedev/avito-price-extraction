@@ -1,5 +1,5 @@
-import sys, re, json, numpy as np, pandas as pd
-sys.path.insert(0, "/Users/syimykkhamdamov/avito_price")
+import sys, os, re, json, numpy as np, pandas as pd
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import load, build
 D=sys.argv[1]
 tr=load(f"{D}/train.csv"); pos=tr[tr.target!="NONE"].target

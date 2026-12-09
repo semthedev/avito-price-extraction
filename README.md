@@ -2,6 +2,50 @@
 
 Условие задачи — в [TASK.md](TASK.md). Данные в репозиторий не входят.
 
+## Как запустить
+
+Данные (`train.csv`, `val.csv`, `test.csv`) лежат в `$DATA`. Обучение идёт на Kaggle GPU T4, всё остальное — локально.
+
+```bash
+pip install -r requirements.txt
+DATA=/path/to/data
+
+# 1. bge-m3 extractive QA (~22 мин на T4) -> runs/v1/pred_{val,test}.csv
+python train.py --data $DATA --out runs/v1 --train train --eval val --predict val,test \
+    --epochs 2 --bs 8 --accum 2 --maxlen 768 --freeze_emb 1 --seed 42
+
+# 2. Qwen2.5-7B QLoRA (~6.5 ч на T4): kernel_qwen/avito-price-qwen.py -> runs/qwen/qwen_pred_{val,test}.csv + adapter/
+#    (T-lite: kernel_tlite/, тот же скрипт с другой моделью)
+
+# 3. голосование bge + Qwen + правила границ (val-оценка и answer.csv)
+python combine.py $DATA runs/v1 runs/qwen val
+python combine.py $DATA runs/v1 runs/qwen test answer.csv
+
+# 4. стекер этапа 1 (5x5 CV на val, парный бутстреп против голосования)
+python stack.py $DATA runs/v1 runs/qwen answer.csv hybrid
+
+# 5. стекер этапа 2: кандидаты (cands.py) + оценки Qwen (kernel_qscore/) + числовые признаки
+python stack2.py $DATA --bge runs/v1 --gen runs/qwen --qscore runs/qscore --model gb --out answer.csv
+```
+
+## Как проверял качество
+
+- Все базовые модели учатся только на train; val (3 621 чат) — для отбора и стекинга.
+- Стекер оценивается 5-фолдовой CV на val, 5 повторов, фолды стратифицированы по вертикали и наличию цены.
+- Шум val велик: std macro-F1 по бутстрепу 0.016 (95% интервал ≈ 0.85–0.91), в Services всего 47 позитивов,
+  один чат Services меняет итог на ~0.004. Поэтому новые варианты сравниваются **парным бутстрепом** против
+  текущего лучшего, отправка — только при P(улучшение) ≥ 0.9 или после ручного просмотра изменённых чатов теста.
+- Пороги NONE не подбираются по пику на val: τ_v = F1_v/2 (оптимум для F1 при калиброванных вероятностях).
+- Правила границ принимались, только если их подтверждает разметка train.
+
+## Ошибка → вывод → изменение → эффект
+
+| Ошибка | Вывод | Изменение | Эффект |
+|---|---|---|---|
+| `.900` вместо `1.900`, `5000.`, `60-70` | модель ставит границы спана не по конвенции разметки | правила, проверенные на train (92/93, 0/575, 102/107) | val +0.011 |
+| `90` у продавца авто, «Хотел 140 но могу за 100» | энкодеру не хватает понимания ролей и рассуждения | Qwen2.5-7B + голосование | Stepik 0.8727 → 0.9131 |
+| Services: 12 пропусков против 3 лишних цен | порог 0.5 слишком осторожен при F1≈0.75 | стекер с τ=F1/2 | val Services 0.729 → 0.783 |
+
 ## Результаты
 
 | Решение | Val macro-F1 | Stepik | Goods / Realty / Services / Transport (Stepik) |
@@ -60,6 +104,10 @@ Val хорошо предсказывает тест (0.870 → 0.873).
 | `make_answer.py` | подбор порогов по вертикалям на val, сборка и проверка answer.csv |
 | `build_test.py` | answer.csv из предсказаний одной или нескольких моделей |
 | `ens.py`, `err.py`, `rules.py` | ансамбли, разбор ошибок, проверка правил на val |
+| `cands.py` | цено-подобные кандидаты из реплик покупателя (покрытие 96%, с bge/Qwen 99%) |
+| `stack2.py` | стекер этапа 2: все кандидаты, оценки Qwen, числовые признаки |
+| `kernel_qscore/` | Kaggle: Qwen оценивает правдоподобие каждого кандидата (KV-cache) |
+| `kernel_tlite/` | Kaggle: QLoRA T-lite-it-1.0 (третья модель) |
 | `postfix.py` | правила границ для answer.csv |
 | `stack.py` | стекер: кандидаты bge/Qwen, логрег, 5×5 CV, парный бутстреп, answer.csv |
 | `combine.py` | голосование bge-m3 + Qwen + правила, val-оценка и answer.csv |

@@ -1,0 +1,4 @@
+{"id": "syimykkhamdamov/avito-price-tlite", "title": "avito-price-tlite", "code_file": "avito-price-tlite.py",
+ "language": "python", "kernel_type": "script", "is_private": true, "enable_gpu": true, "enable_internet": true,
+ "dataset_sources": ["syimykkhamdamov/avito-price-dialogs"], "competition_sources": [], "kernel_sources": [],
+ "machine_shape": "NvidiaTeslaT4"}

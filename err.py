@@ -1,5 +1,5 @@
-import sys, json, pandas as pd
-sys.path.insert(0,"/Users/syimykkhamdamov/avito_price")
+import sys, os, json, pandas as pd
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import load, build
 D=sys.argv[1]; p=pd.read_csv(sys.argv[2],dtype=str,keep_default_na=False); p["margin"]=p.margin.astype(float)
 va=load(f"{D}/val.csv").set_index("chat_id")

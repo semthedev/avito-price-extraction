@@ -1,0 +1,9 @@
+# локально (анализ, стекинг, сборка answer.csv)
+numpy>=1.26
+pandas>=2.2
+scikit-learn>=1.5
+# обучение (Kaggle GPU T4)
+torch>=2.4
+transformers>=4.46
+peft>=0.13
+bitsandbytes>=0.44

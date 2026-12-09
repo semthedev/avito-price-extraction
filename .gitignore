@@ -7,3 +7,6 @@ kernel_a/
 kernel_b/
 __pycache__/
 .DS_Store
+kdata_qs/
+*.jsonl
+*.safetensors
