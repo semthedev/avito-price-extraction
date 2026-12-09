@@ -122,7 +122,14 @@ def build(chats):
 
 
 def fit(X, y):
-    if args.model == "gb":
+    if args.model == "avg":
+        a = _fit(X, y, "lr"); b = _fit(X, y, "gb")
+        return lambda Z: (a(Z) + b(Z)) / 2
+    return _fit(X, y, args.model)
+
+
+def _fit(X, y, kind):
+    if kind == "gb":
         m = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.05, max_leaf_nodes=15, l2_regularization=1.0,
                                            min_samples_leaf=30, random_state=0).fit(X, y)
         return lambda Z: m.predict_proba(Z)[:, 1]
