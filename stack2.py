@@ -17,7 +17,7 @@ from cands import gen as regex_cands
 
 ap = argparse.ArgumentParser()
 ap.add_argument("data"); ap.add_argument("--bge", required=True); ap.add_argument("--gen", action="append", default=[])
-ap.add_argument("--qscore", default=None); ap.add_argument("--out", default=None); ap.add_argument("--model", default="lr")
+ap.add_argument("--qscore", action="append", default=[]); ap.add_argument("--out", default=None); ap.add_argument("--model", default="lr")
 ap.add_argument("--reps", type=int, default=5); ap.add_argument("--dump_oof", default=None)
 args = ap.parse_args()
 V = ["Goods", "Transport", "Realty", "Services"]
@@ -55,10 +55,10 @@ def load_split(split):
     src = pd.read_csv(f"{args.data}/{split}.csv", dtype=str, keep_default_na=False).set_index("chat_id")
     b = pd.read_csv(f"{args.bge}/pred_{split}.csv", dtype={"chat_id": str, "span": str}, keep_default_na=False).set_index("chat_id")
     gens = [pd.read_csv(f"{g}/qwen_pred_{split}.csv", dtype={"chat_id": str, "gen": str}, keep_default_na=False).set_index("chat_id") for g in args.gen]
-    qs = None
-    if args.qscore:
-        q = pd.read_csv(f"{args.qscore}/qscore_{split}.csv", dtype={"chat_id": str, "cand": str}, keep_default_na=False)
-        qs = {k: dict(zip(g.cand, g.lp)) for k, g in q.groupby("chat_id")}
+    qsl = []
+    for qd in args.qscore:
+        q = pd.read_csv(f"{qd}/qscore_{split}.csv", dtype={"chat_id": str, "cand": str}, keep_default_na=False)
+        qsl.append({k: dict(zip(g.cand, g.lp)) for k, g in q.groupby("chat_id")})
     chats = []
     for cid in src.index:
         msgs = json.loads(src.loc[cid, "payload"])
@@ -72,11 +72,11 @@ def load_split(split):
             gl.append(dict(s=s, p=pq if gq != "NONE" else 0.0, none=float(gq == "NONE"), pnone=pq if gq == "NONE" else 0.0))
         cands = set(regex_cands(src.loc[cid, "payload"]))
         cands |= {bs} | {x["s"] for x in gl}
-        if qs is not None: cands |= set(qs.get(cid, {}).keys())
+        for qs in qsl: cands |= set(qs.get(cid, {}).keys())
         cands = sorted(c for c in cands if c and c != "NONE" and c in buyer)
         chats.append(dict(id=cid, vertical=src.loc[cid, "vertical"], target=src.loc[cid].get("target", None),
                           buyer=buyer, seller=seller, bmsgs=bmsgs, n=len(msgs), bs=bs, pb=sig(float(b.loc[cid, "margin"])),
-                          mb=float(b.loc[cid, "margin"]), gl=gl, cands=cands, qs=(qs or {}).get(cid, {})))
+                          mb=float(b.loc[cid, "margin"]), gl=gl, cands=cands, qs=[qs.get(cid, {}) for qs in qsl]))
     return chats
 
 
@@ -84,9 +84,12 @@ def feats(c):
     rows, names = [], []
     vals = {s: value(s) for s in c["cands"]}
     vv = np.array([v for v in vals.values() if not np.isnan(v)])
-    qn = c["qs"].get("NONE", np.nan)
-    qlps = np.array([c["qs"].get(s, np.nan) for s in c["cands"]] + ([qn] if not np.isnan(qn) else []))
-    lse = np.log(np.nansum(np.exp(qlps))) if len(qlps) and not np.all(np.isnan(qlps)) else np.nan
+    qst = []
+    for qd in c["qs"]:
+        qn = qd.get("NONE", np.nan)
+        qlps = np.array([qd.get(s, np.nan) for s in c["cands"]] + ([qn] if not np.isnan(qn) else []))
+        lse = np.log(np.nansum(np.exp(qlps))) if len(qlps) and not np.all(np.isnan(qlps)) else np.nan
+        qst.append((qd, qn, qlps, lse))
     for s in c["cands"]:
         v = vals[s]
         pos = [i for i, t in c["bmsgs"] if s in t]
@@ -99,8 +102,8 @@ def feats(c):
                   float(s != g["s"] and g["s"] != "NONE" and (s in g["s"] or g["s"] in s))]
         agree = sum([s == c["bs"]] + [s == g["s"] for g in c["gl"]])
         f += [agree]
-        if c["qs"]:
-            lp = c["qs"].get(s, np.nan)
+        for qd, qn, qlps, lse in qst:
+            lp = qd.get(s, np.nan)
             f += [lp, lp - qn, np.exp(lp - lse) if not np.isnan(lse) else np.nan,
                   float(np.nansum(qlps > lp)) if not np.isnan(lp) else np.nan, qn - lse if not np.isnan(lse) else np.nan]
         f += [float(not np.isnan(v) and len(vv) > 0 and v >= vv.max()), float(len(vv) > 1 and not np.isnan(v) and v <= vv.min()),
