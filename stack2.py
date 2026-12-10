@@ -19,6 +19,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("data"); ap.add_argument("--bge", required=True); ap.add_argument("--gen", action="append", default=[])
 ap.add_argument("--qscore", action="append", default=[]); ap.add_argument("--out", default=None); ap.add_argument("--model", default="lr")
 ap.add_argument("--reps", type=int, default=5); ap.add_argument("--dump_oof", default=None)
+ap.add_argument("--bge2", action="append", default=[]); ap.add_argument("--strip_period", type=int, default=0)
 args = ap.parse_args()
 V = ["Goods", "Transport", "Realty", "Services"]
 sig = lambda x: 1 / (1 + np.exp(-np.clip(x, -50, 50)))
@@ -54,6 +55,7 @@ def value(s):
 def load_split(split):
     src = pd.read_csv(f"{args.data}/{split}.csv", dtype=str, keep_default_na=False).set_index("chat_id")
     b = pd.read_csv(f"{args.bge}/pred_{split}.csv", dtype={"chat_id": str, "span": str}, keep_default_na=False).set_index("chat_id")
+    b2 = [pd.read_csv(f"{d}/pred_{split}.csv", dtype={"chat_id": str, "span": str}, keep_default_na=False).set_index("chat_id") for d in args.bge2]
     gens = [pd.read_csv(f"{g}/qwen_pred_{split}.csv", dtype={"chat_id": str, "gen": str}, keep_default_na=False).set_index("chat_id") for g in args.gen]
     qsl = []
     for qd in args.qscore:
@@ -71,11 +73,15 @@ def load_split(split):
             s = fix(gq, buyer) if gq != "NONE" and gq in buyer else "NONE"
             gl.append(dict(s=s, p=pq if gq != "NONE" else 0.0, none=float(gq == "NONE"), pnone=pq if gq == "NONE" else 0.0))
         cands = set(regex_cands(src.loc[cid, "payload"]))
-        cands |= {bs} | {x["s"] for x in gl}
+        bl = []
+        for bb in b2:
+            sp = bb.loc[cid, "span"].strip(); mg = float(bb.loc[cid, "margin"])
+            bl.append(dict(s=fix(sp, buyer) if sp else "NONE", p=sig(mg), m=mg))
+        cands |= {bs} | {x["s"] for x in gl} | {x["s"] for x in bl}
         for qs in qsl: cands |= set(qs.get(cid, {}).keys())
         cands = sorted(c for c in cands if c and c != "NONE" and c in buyer)
         chats.append(dict(id=cid, vertical=src.loc[cid, "vertical"], target=src.loc[cid].get("target", None),
-                          buyer=buyer, seller=seller, bmsgs=bmsgs, n=len(msgs), bs=bs, pb=sig(float(b.loc[cid, "margin"])),
+                          buyer=buyer, seller=seller, bmsgs=bmsgs, n=len(msgs), bs=bs, bl=bl, pb=sig(float(b.loc[cid, "margin"])),
                           mb=float(b.loc[cid, "margin"]), gl=gl, cands=cands, qs=[qs.get(cid, {}) for qs in qsl]))
     return chats
 
@@ -100,7 +106,10 @@ def feats(c):
         for g in c["gl"]:
             f += [g["p"] * (s == g["s"]), float(s == g["s"]), g["none"], g["pnone"],
                   float(s != g["s"] and g["s"] != "NONE" and (s in g["s"] or g["s"] in s))]
-        agree = sum([s == c["bs"]] + [s == g["s"] for g in c["gl"]])
+        for x in c["bl"]:
+            f += [x["p"] * (s == x["s"]), x["m"] * (s == x["s"]), float(s == x["s"]),
+                  float(s != x["s"] and x["s"] != "NONE" and (s in x["s"] or x["s"] in s))]
+        agree = sum([s == c["bs"]] + [s == g["s"] for g in c["gl"]] + [s == x["s"] for x in c["bl"]])
         f += [agree]
         for qd, qn, qlps, lse in qst:
             lp = qd.get(s, np.nan)
@@ -142,12 +151,17 @@ def _fit(X, y, kind):
     return lambda Z: m.predict_proba(sc.transform(np.where(np.isnan(Z), med, Z)))[:, 1]
 
 
+PER = re.compile(r"\s*(?:/\s*|в\s+|за\s+)(?:мес(?:яц)?|сутки|сут|час)\.?$", re.I)
+
+
 def decide(chats, p, g, S, tau):
     ans = np.array(["NONE"] * len(chats), dtype=object); best = np.full(len(chats), -1.0)
     for pi, gi, si in zip(p, g, S):
         if pi > best[gi]: best[gi], ans[gi] = pi, si
     th = np.array([tau[c["vertical"]] for c in chats])
-    return np.where(best > th, ans, "NONE")
+    out = np.where(best > th, ans, "NONE")
+    if args.strip_period: out = np.array([PER.sub("", x) or x for x in out], dtype=object)
+    return out
 
 
 def f1s(chats, pred, idx=None):
