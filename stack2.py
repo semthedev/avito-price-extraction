@@ -18,7 +18,7 @@ from cands import gen as regex_cands
 ap = argparse.ArgumentParser()
 ap.add_argument("data"); ap.add_argument("--bge", required=True); ap.add_argument("--gen", action="append", default=[])
 ap.add_argument("--qscore", default=None); ap.add_argument("--out", default=None); ap.add_argument("--model", default="lr")
-ap.add_argument("--reps", type=int, default=5)
+ap.add_argument("--reps", type=int, default=5); ap.add_argument("--dump_oof", default=None)
 args = ap.parse_args()
 V = ["Goods", "Transport", "Realty", "Services"]
 sig = lambda x: 1 / (1 + np.exp(-np.clip(x, -50, 50)))
@@ -192,6 +192,10 @@ for rep in range(args.reps):
     for v in V: perv[v].append(fp[v])
     d = [macro(f1s(val, p, ix)) - macro(f1s(val, base, ix)) for ix in (rng.integers(0, len(val), len(val)) for _ in range(300))]
     probs.append(np.mean(np.array(d) > 0))
+if args.dump_oof:
+    pd.DataFrame({"chat_id": [c["id"] for c in val], "vertical": vert, "target": [c["target"] for c in val], "pred": p,
+                  "bge": [c["bs"] for c in val], "gens": ["|".join(x["s"] for x in c["gl"]) for c in val],
+                  "covered": [c["target"] in c["cands"] for c in val]}).to_csv(args.dump_oof, index=False)
 print(f"STACK2[{args.model}] CV macro {np.mean(scores):.4f} ± {np.std(scores):.4f}   P(better than vote) {np.mean(probs):.3f}")
 print("  per vertical:", {v: round(np.mean(x), 3) for v, x in perv.items()})
 
